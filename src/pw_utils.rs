@@ -878,8 +878,10 @@ impl Cast {
         }
     }
 
+    /// The buffer returned by this function should be cleaned up by eventually calling [pw_stream_queue_buffer].
     fn dequeue_available_buffer(&mut self) -> Option<NonNull<pw_buffer>> {
-        unsafe { NonNull::new(self.stream.dequeue_raw_buffer()) }
+        // SAFETY: NonNull::new will check for null.
+        NonNull::new(unsafe { self.stream.dequeue_raw_buffer() })
     }
 
     fn queue_completed_buffers(&mut self) {
@@ -897,12 +899,16 @@ impl Cast {
 
         for (buffer, _) in inner.rendering_buffers.drain(..first_in_progress_idx) {
             trace!("queueing completed buffer");
+            // SAFETY: buffer was obtained from this stream.
             unsafe {
                 pw_stream_queue_buffer(self.stream.as_raw_ptr(), buffer.as_ptr());
             }
         }
     }
 
+    /// # Safety
+    ///
+    /// - pw_buffer was acquired using [dequeue_available_buffer] on this instance of self.
     unsafe fn queue_after_sync(&mut self, pw_buffer: NonNull<pw_buffer>, sync_point: SyncPoint) {
         let _span = tracy_client::span!("Cast::queue_after_sync");
 
@@ -1052,6 +1058,7 @@ impl Cast {
                 }
                 Err(err) => {
                     warn!("error clearing dmabuf: {err:?}");
+                    // SAFETY: pw_buffer was acquired from this stream.
                     return_unused_buffer(&self.stream, pw_buffer);
                     false
                 }
@@ -1227,6 +1234,9 @@ fn allocate_dmabuf(
     Ok(dmabuf)
 }
 
+/// # Safety
+///
+/// - pw_buffer have been acquired from this stream instance. See [dequeue_available_buffer].
 unsafe fn return_unused_buffer(stream: &Stream, pw_buffer: NonNull<pw_buffer>) {
     // pw_stream_return_buffer() requires too new PipeWire (1.4.0). So, mark as
     // corrupted and queue.
@@ -1242,6 +1252,7 @@ unsafe fn return_unused_buffer(stream: &Stream, pw_buffer: NonNull<pw_buffer>) {
         (*header).flags = SPA_META_HEADER_FLAG_CORRUPTED;
     }
 
+    // SAFETY: submitted buffer belong to the stream.
     pw_stream_queue_buffer(stream.as_raw_ptr(), pw_buffer);
 }
 
